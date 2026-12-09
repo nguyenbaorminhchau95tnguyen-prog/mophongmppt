@@ -1,0 +1,1749 @@
+<!DOCTYPE html>
+<html lang="vi" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mô phỏng 3D Pin Mặt Trời 2 Trục & MPPT (STM32CubeIDE HAL)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Font Inter & JetBrains Mono -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Three.js r128 & OrbitControls -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            slate: {
+              850: '#151e2e',
+              925: '#0b101b',
+              950: '#070b14',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0b101b; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    input[type="range"] { accent-color: #10b981; }
+    canvas { display: block; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-200 font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-200 overflow-x-hidden">
+
+  <!-- THANH TIÊU ĐỀ & CHUYỂN ĐỔI CHẾ ĐỘ -->
+  <header class="sticky top-0 z-30 bg-slate-925/95 backdrop-blur border-b border-slate-800 px-4 py-2.5">
+    <div class="max-w-[1640px] mx-auto flex flex-wrap items-center justify-between gap-3">
+      <!-- Logo & Tiêu đề -->
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-emerald-500 to-cyan-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-sm sm:text-base font-bold text-white tracking-tight flex flex-wrap items-center gap-2">
+            SOLAR TRACKER 2 TRỤC & MPPT
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-800 text-cyan-400 border border-slate-700">STM32F103C8T6 HAL</span>
+            <span class="hidden md:inline-block text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-800/60">72 MHz • TIM3 50Hz • TIM4 24kHz</span>
+          </h1>
+          <p class="text-xs text-slate-400">Đồng bộ 100% với solar_system.h / solar_system.c / main.c (Track 60ms • MPPT 120ms • Display 300ms)</p>
+        </div>
+      </div>
+
+      <!-- Chuyển đổi chế độ hoạt động -->
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="inline-flex rounded-lg bg-slate-900 p-1 border border-slate-800">
+          <button id="btnModeSim" onclick="setAppMode('SIM')" class="px-3 py-1.5 rounded-md text-xs font-semibold transition-all bg-emerald-600 text-white shadow">
+            Mô phỏng 3D Ảo (HAL Logic)
+          </button>
+          <button id="btnModeSerial" onclick="setAppMode('SERIAL')" class="px-3 py-1.5 rounded-md text-xs font-semibold transition-all text-slate-400 hover:text-white">
+            Kết nối STM32 thật (Web Serial 115200)
+          </button>
+        </div>
+
+        <!-- Khu vực nút Web Serial -->
+        <div id="serialControls" class="hidden flex items-center gap-2">
+          <button id="btnConnectSerial" onclick="toggleSerialConnection()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white transition flex items-center gap-1.5 shadow">
+            <span id="serialDot" class="w-2 h-2 rounded-full bg-slate-300"></span>
+            <span id="serialBtnText">Mở cổng COM (115200 baud)</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Banner thông báo trạng thái / cảnh báo -->
+    <div id="notificationBanner" class="hidden max-w-[1640px] mx-auto mt-2 px-3 py-2 rounded-lg text-xs border flex items-center justify-between gap-2">
+      <span id="notificationText"></span>
+      <button onclick="hideNotification()" class="text-xs font-bold opacity-75 hover:opacity-100 px-1.5">✕</button>
+    </div>
+  </header>
+
+  <!-- LƯỚI GIAO DIỆN CHÍNH -->
+  <main class="max-w-[1640px] mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- CỘT TRÁI (7-8 CỘT): KHUNG NHÌN 3D + ĐỒ THỊ THỜI GIAN THỰC & ĐẶC TUYẾN P-V + SERIAL MONITOR -->
+    <div class="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
+
+      <!-- KHUNG CẢNH 3D THREE.JS -->
+      <div class="relative bg-slate-900 rounded-xl border border-slate-800 overflow-hidden shadow-xl">
+        <!-- Thanh trạng thái nổi trên góc 3D -->
+        <div class="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+          <div class="pointer-events-auto flex flex-wrap items-center gap-2 bg-slate-950/85 backdrop-blur px-3 py-1.5 rounded-lg border border-slate-800">
+            <span class="text-[11px] text-slate-400 font-semibold">TRẠNG THÁI BÁM NẮNG:</span>
+            <span id="badgeTrackingStatus" class="px-2 py-0.5 rounded text-xs font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+              ĐANG BÁM SÁNG (60ms)
+            </span>
+          </div>
+
+          <div class="pointer-events-auto flex items-center gap-2">
+            <div class="bg-slate-950/85 backdrop-blur px-3 py-1.5 rounded-lg border border-slate-800 text-xs font-mono flex items-center gap-3">
+              <span>PAN (PA7): <strong id="hudPan" class="text-cyan-400">045°</strong></span>
+              <span class="text-slate-600">|</span>
+              <span>TILT (PA6): <strong id="hudTilt" class="text-amber-400">045°</strong></span>
+            </div>
+            <button onclick="resetCameraView()" title="Đặt lại góc nhìn chuẩn" class="bg-slate-950/85 hover:bg-slate-800 backdrop-blur px-2.5 py-1.5 rounded-lg border border-slate-700 text-xs text-slate-200 transition flex items-center gap-1">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
+              <span class="hidden sm:inline">Góc nhìn chuẩn</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Container Canvas 3D -->
+        <div id="threeContainer" class="w-full h-[380px] sm:h-[450px] xl:h-[490px] cursor-grab active:cursor-grabbing"></div>
+
+        <!-- Chú thích góc dưới khung 3D -->
+        <div class="bg-slate-950/90 border-t border-slate-800 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+          <div class="flex flex-wrap items-center gap-3">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-teal-400 inline-block"></span> Vector pháp tuyến pin</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block"></span> Tia bức xạ nguồn sáng</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-yellow-300 inline-block"></span> 4 LDR (TT:PA1, TP:PA0, DT:PA3, DP:PA2)</span>
+          </div>
+          <span>Chuột trái: Xoay | Cuộn: Thu phóng | Chuột phải: Kéo</span>
+        </div>
+      </div>
+
+      <!-- HÀNG 2 BIỂU ĐỒ: ĐỒ THỊ THỜI GIAN THỰC & ĐƯỜNG ĐẶC TUYẾN P-V -->
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+        <!-- Biểu đồ thời gian thực P, PMAX, Duty -->
+        <div class="md:col-span-7 bg-slate-900 rounded-xl border border-slate-800 p-3.5 shadow-lg">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div>
+              <h2 class="text-xs font-bold text-white uppercase tracking-wider">Đồ thị Công suất & PWM MPPT (PB8)</h2>
+              <p class="text-[11px] text-slate-400">Chu kỳ task_mppt() = 120 ms • Bước ±1.5%</p>
+            </div>
+            <div class="flex items-center gap-3 text-[11px] font-mono">
+              <span class="flex items-center gap-1 text-emerald-400"><span class="w-2.5 h-0.5 bg-emerald-400 inline-block"></span> P (mW)</span>
+              <span class="flex items-center gap-1 text-amber-400"><span class="w-2.5 h-0.5 bg-amber-400 inline-block"></span> PMAX</span>
+              <span class="flex items-center gap-1 text-cyan-400"><span class="w-2.5 h-0.5 bg-cyan-400 inline-block"></span> Duty (%)</span>
+            </div>
+          </div>
+          <div class="w-full h-44 bg-slate-950 rounded-lg border border-slate-800/80 p-1">
+            <canvas id="chartCanvas" class="w-full h-full"></canvas>
+          </div>
+        </div>
+
+        <!-- Đồ thị đường đặc tuyến P-V của tấm pin 6V-100mA -->
+        <div class="md:col-span-5 bg-slate-900 rounded-xl border border-slate-800 p-3.5 shadow-lg">
+          <div class="flex items-center justify-between gap-2 mb-2">
+            <div>
+              <h2 class="text-xs font-bold text-white uppercase tracking-wider">Đặc tuyến P–V (Pin 6V–100mA)</h2>
+              <p class="text-[11px] text-slate-400">Điểm làm việc MPPT hiện tại</p>
+            </div>
+            <span id="pvPointBadge" class="text-[11px] font-mono text-emerald-400 bg-emerald-950/70 px-2 py-0.5 rounded border border-emerald-800/60">
+              0.00V | 0mW
+            </span>
+          </div>
+          <div class="w-full h-44 bg-slate-950 rounded-lg border border-slate-800/80 p-1">
+            <canvas id="pvCanvas" class="w-full h-full"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- CỬA SỔ UART SERIAL MONITOR (USART1 115200 BAUD) -->
+      <div class="bg-slate-900 rounded-xl border border-slate-800 p-3.5 shadow-lg">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+            <h2 class="text-xs font-bold text-white uppercase tracking-wider">USART1 Serial Monitor (PA9/PA10 • 115200 baud)</h2>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="clearSerialLog()" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 border border-slate-700 transition">
+              Xóa log
+            </button>
+            <button onclick="downloadCSV()" class="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition flex items-center gap-1.5 shadow">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+              <span>Tải file .CSV</span>
+            </button>
+          </div>
+        </div>
+        <div id="serialLogBox" class="h-36 overflow-y-auto bg-slate-950 rounded-lg border border-slate-800 p-2.5 font-mono text-[11px] leading-relaxed text-slate-300 space-y-0.5">
+          <div class="text-cyan-400">--- USART1 Ready (115200 8-N-1) | Định dạng chuẩn task_display_and_log() ---</div>
+        </div>
+      </div>
+
+      <!-- BẢNG TRA CỨU SƠ ĐỒ NỐI CHÂN STM32F103C8T6 -->
+      <div class="bg-slate-900 rounded-xl border border-slate-800 p-3.5 shadow-lg">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-bold text-white uppercase tracking-wider">Bảng tra cứu ánh xạ chân STM32F103C8T6 (CubeMX)</h2>
+          <span class="text-[11px] font-mono text-slate-400">Blue Pill • HSE 8MHz → 72MHz</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-[11px] font-mono">
+            <thead>
+              <tr class="border-b border-slate-800 text-slate-400">
+                <th class="py-1.5 px-2">Chân MCU</th>
+                <th class="py-1.5 px-2">Ngoại vi CubeMX</th>
+                <th class="py-1.5 px-2">Linh kiện kết nối</th>
+                <th class="py-1.5 px-2 font-sans">Chức năng & Thông số</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60 text-slate-300">
+              <tr>
+                <td class="py-1.5 px-2 text-yellow-300 font-bold">PA0, PA1, PA2, PA3</td>
+                <td class="py-1.5 px-2 text-cyan-400">ADC1_IN0..IN3</td>
+                <td class="py-1.5 px-2">TP(PA0), TT(PA1), DP(PA2), DT(PA3)</td>
+                <td class="py-1.5 px-2 font-sans">Cầu phân áp 3.3V→LDR→ADC→10kΩ→GND (lọc TB 8 mẫu)</td>
+              </tr>
+              <tr>
+                <td class="py-1.5 px-2 text-amber-400 font-bold">PA6, PA7</td>
+                <td class="py-1.5 px-2 text-cyan-400">TIM3_CH1, CH2</td>
+                <td class="py-1.5 px-2">PA6: Tilt (25°–145°), PA7: Pan (15°–165°)</td>
+                <td class="py-1.5 px-2 font-sans">PWM 50 Hz (PSC=71, ARR=19999), xung 500–2500 µs</td>
+              </tr>
+              <tr>
+                <td class="py-1.5 px-2 text-emerald-400 font-bold">PB8</td>
+                <td class="py-1.5 px-2 text-cyan-400">TIM4_CH3</td>
+                <td class="py-1.5 px-2">Cực G/B MOSFET / BJT tải MPPT</td>
+                <td class="py-1.5 px-2 font-sans">PWM 24 kHz (PSC=2, ARR=999), Duty 5%–90%</td>
+              </tr>
+              <tr>
+                <td class="py-1.5 px-2 text-sky-400 font-bold">PB6, PB7</td>
+                <td class="py-1.5 px-2 text-cyan-400">I2C1_SCL, SDA</td>
+                <td class="py-1.5 px-2">OLED SSD1306 (0x3C) & INA219 (0x40)</td>
+                <td class="py-1.5 px-2 font-sans">Bus I2C Standard Mode 100 kHz, Shunt R100 (0.1Ω)</td>
+              </tr>
+              <tr>
+                <td class="py-1.5 px-2 text-purple-400 font-bold">PA9, PA10</td>
+                <td class="py-1.5 px-2 text-cyan-400">USART1_TX, RX</td>
+                <td class="py-1.5 px-2">Mạch chuyển đổi USB to TTL</td>
+                <td class="py-1.5 px-2 font-sans">115200 bps, 8-N-1 xuất chuỗi log mỗi 300 ms</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- CỘT PHẢI (5-4 CỘT): THÔNG SỐ INA219 + OLED 128x64 + MA TRẬN 4 LDR + ĐIỀU KHIỂN -->
+    <div class="lg:col-span-5 xl:col-span-4 flex flex-col gap-4">
+
+      <!-- 4 THẺ THÔNG SỐ INA219 & PMAX -->
+      <div class="grid grid-cols-2 gap-2.5">
+        <div class="bg-slate-900 rounded-xl border border-slate-800 p-3">
+          <div class="text-[11px] text-slate-400 font-medium">Điện áp Bus (bus_v)</div>
+          <div class="mt-1 flex items-baseline gap-1">
+            <span id="valV" class="text-xl sm:text-2xl font-mono font-bold text-amber-400">0.00</span>
+            <span class="text-xs font-mono text-slate-400">V</span>
+          </div>
+        </div>
+        <div class="bg-slate-900 rounded-xl border border-slate-800 p-3">
+          <div class="text-[11px] text-slate-400 font-medium">Dòng điện (current_ma)</div>
+          <div class="mt-1 flex items-baseline gap-1">
+            <span id="valI" class="text-xl sm:text-2xl font-mono font-bold text-sky-400">0.0</span>
+            <span class="text-xs font-mono text-slate-400">mA</span>
+          </div>
+        </div>
+        <div class="bg-slate-900 rounded-xl border border-slate-800 p-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] text-slate-400 font-medium">Công suất (power_mw)</span>
+            <span class="text-[10px] font-mono text-cyan-400">D:<strong id="valDuty">35</strong>%</span>
+          </div>
+          <div class="mt-1 flex items-baseline gap-1">
+            <span id="valP" class="text-xl sm:text-2xl font-mono font-bold text-emerald-400">0.0</span>
+            <span class="text-xs font-mono text-slate-400">mW</span>
+          </div>
+        </div>
+        <div class="bg-slate-900 rounded-xl border border-slate-800 p-3">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] text-slate-400 font-medium">Đỉnh PMAX</span>
+            <button onclick="resetPmax()" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 transition">
+              Reset
+            </button>
+          </div>
+          <div class="mt-1 flex items-baseline gap-1">
+            <span id="valPmax" class="text-xl sm:text-2xl font-mono font-bold text-amber-300">0.0</span>
+            <span class="text-xs font-mono text-slate-400">mW</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- MÀN HÌNH OLED SSD1306 (128x64) GIỐNG HỆT task_display_and_log() -->
+      <div class="bg-slate-900 rounded-xl border border-slate-800 p-3.5 shadow-lg">
+        <div class="flex items-center justify-between mb-2">
+          <h2 class="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-cyan-400"></span>
+            Màn hình OLED SSD1306 (128×64 • 8 dòng)
+          </h2>
+          <span class="text-[11px] font-mono text-slate-400">I2C1: 0x3C</span>
+        </div>
+
+        <div class="bg-slate-950 p-2.5 rounded-lg border-2 border-slate-700 shadow-inner">
+          <div class="w-full flex justify-between text-[10px] font-mono text-slate-500 mb-1 px-1">
+            <span>GND  VCC  SCL(PB6)  SDA(PB7)</span>
+            <span>0.96" OLED</span>
+          </div>
+          <canvas id="oledCanvas" width="256" height="144" class="w-full h-auto rounded bg-[#020617] border border-cyan-900/60"></canvas>
+        </div>
+      </div>
+
+      <!-- BẢNG GIÁM SÁT 4 QUANG TRỞ LDR & SAI LỆCH ΔH, ΔV -->
+      <div class="bg-slate-900 rounded-xl border border-slate-800 p-3.5 shadow-lg space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-bold text-white uppercase tracking-wider">Ma trận 4 Quang trở (ADC 12-bit: 0..4095)</h2>
+          <span class="text-[10px] font-mono text-slate-400">DEADBAND = 150</span>
+        </div>
+
+        <!-- Bố cục hình vuông đúng mặt trước: TT | TP ở trên, DT | DP ở dưới -->
+        <div class="grid grid-cols-2 gap-2 bg-slate-950 p-2.5 rounded-lg border border-slate-800 font-mono">
+          <!-- Trên Trái: TT (PA1) -->
+          <div class="bg-slate-900 p-2 rounded-lg border border-slate-800">
+            <div class="flex justify-between text-[10px] text-slate-400">
+              <span>TT (Trên Trái)</span>
+              <span class="text-cyan-400 font-bold">PA1</span>
+            </div>
+            <div id="ldrValTT" class="text-base font-bold text-yellow-300 mt-0.5">0</div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-1 overflow-hidden">
+              <div id="ldrBarTT" class="h-full bg-yellow-400 transition-all duration-75" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <!-- Trên Phải: TP (PA0) -->
+          <div class="bg-slate-900 p-2 rounded-lg border border-slate-800">
+            <div class="flex justify-between text-[10px] text-slate-400">
+              <span>TP (Trên Phải)</span>
+              <span class="text-cyan-400 font-bold">PA0</span>
+            </div>
+            <div id="ldrValTP" class="text-base font-bold text-yellow-300 mt-0.5">0</div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-1 overflow-hidden">
+              <div id="ldrBarTP" class="h-full bg-yellow-400 transition-all duration-75" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <!-- Dưới Trái: DT (PA3) -->
+          <div class="bg-slate-900 p-2 rounded-lg border border-slate-800">
+            <div class="flex justify-between text-[10px] text-slate-400">
+              <span>DT (Dưới Trái)</span>
+              <span class="text-cyan-400 font-bold">PA3</span>
+            </div>
+            <div id="ldrValDT" class="text-base font-bold text-yellow-300 mt-0.5">0</div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-1 overflow-hidden">
+              <div id="ldrBarDT" class="h-full bg-yellow-400 transition-all duration-75" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <!-- Dưới Phải: DP (PA2) -->
+          <div class="bg-slate-900 p-2 rounded-lg border border-slate-800">
+            <div class="flex justify-between text-[10px] text-slate-400">
+              <span>DP (Dưới Phải)</span>
+              <span class="text-cyan-400 font-bold">PA2</span>
+            </div>
+            <div id="ldrValDP" class="text-base font-bold text-yellow-300 mt-0.5">0</div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full mt-1 overflow-hidden">
+              <div id="ldrBarDP" class="h-full bg-yellow-400 transition-all duration-75" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sai lệch ΔH và ΔV -->
+        <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+          <div class="bg-slate-950 px-2.5 py-2 rounded-lg border border-slate-800 flex items-center justify-between">
+            <span class="text-slate-400">ΔH (Trái-Phải):</span>
+            <strong id="valDiffH" class="text-slate-200">0</strong>
+          </div>
+          <div class="bg-slate-950 px-2.5 py-2 rounded-lg border border-slate-800 flex items-center justify-between">
+            <span class="text-slate-400">ΔV (Trên-Dưới):</span>
+            <strong id="valDiffV" class="text-slate-200">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- BẢNG ĐIỀU KHIỂN NGUỒN SÁNG 3D & THAM SỐ solar_system.h -->
+      <div id="envControlPanel" class="bg-slate-900 rounded-xl border border-slate-800 p-3.5 shadow-lg space-y-3">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+          <h2 class="text-xs font-bold text-white uppercase tracking-wider">Điều khiển Nguồn sáng & Tham số HAL</h2>
+          <button onclick="resetSimulation()" class="text-[11px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+            Reset mặc định
+          </button>
+        </div>
+
+        <!-- Kịch bản nhanh -->
+        <div>
+          <div class="text-[11px] text-slate-400 mb-1.5">Kịch bản kiểm thử nhanh:</div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <button onclick="applyPreset('EAST')" class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-sky-300 border border-slate-700 transition">
+              Sáng Đông (25°)
+            </button>
+            <button onclick="applyPreset('NOON')" class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-amber-300 border border-slate-700 transition">
+              Đỉnh trưa (90°)
+            </button>
+            <button onclick="applyPreset('WEST')" class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-orange-300 border border-slate-700 transition">
+              Chiều Tây (155°)
+            </button>
+            <button onclick="applyPreset('DARK')" class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-medium text-slate-300 border border-slate-700 transition">
+              Tắt đèn / Đêm
+            </button>
+          </div>
+        </div>
+
+        <!-- Tự động quét mặt trời & Tốc độ mô phỏng -->
+        <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <button id="btnAutoSun" onclick="toggleAutoSun()" class="px-3 py-1.5 rounded-md text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition flex items-center gap-1.5">
+            <span id="autoSunIcon">⏸</span>
+            <span id="autoSunText">Tự động quét Mặt trời</span>
+          </button>
+          <div class="flex items-center gap-1 bg-slate-900 p-1 rounded border border-slate-800">
+            <span class="text-[10px] text-slate-400 px-1">Tốc độ:</span>
+            <button onclick="setSimSpeed(0.5)" id="spd05" class="px-1.5 py-0.5 rounded text-[11px] font-mono text-slate-400 hover:text-white">0.5x</button>
+            <button onclick="setSimSpeed(1)" id="spd1" class="px-1.5 py-0.5 rounded text-[11px] font-mono bg-slate-700 text-white">1x</button>
+            <button onclick="setSimSpeed(2)" id="spd2" class="px-1.5 py-0.5 rounded text-[11px] font-mono text-slate-400 hover:text-white">2x</button>
+            <button onclick="setSimSpeed(5)" id="spd5" class="px-1.5 py-0.5 rounded text-[11px] font-mono text-slate-400 hover:text-white">5x</button>
+          </div>
+        </div>
+
+        <!-- Thanh trượt góc Azimuth, Elevation, Cường độ -->
+        <div class="space-y-2.5">
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300">Góc phương vị Azimuth (Đông 0° → Tây 180°)</span>
+              <span id="lblSunAz" class="font-mono font-bold text-cyan-400">45.0°</span>
+            </div>
+            <input id="sliderSunAz" type="range" min="0" max="180" step="0.5" value="45" oninput="onManualSunAngle()" class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300">Góc cao Elevation (10° → 90°)</span>
+              <span id="lblSunEl" class="font-mono font-bold text-cyan-400">45.0°</span>
+            </div>
+            <input id="sliderSunEl" type="range" min="10" max="90" step="0.5" value="45" oninput="onManualSunAngle()" class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer" />
+          </div>
+
+          <div>
+            <div class="flex justify-between text-xs mb-1">
+              <span class="text-slate-300">Cường độ bức xạ nguồn sáng (0% → 100%)</span>
+              <span id="lblIrradiance" class="font-mono font-bold text-emerald-400">100%</span>
+            </div>
+            <input id="sliderIrradiance" type="range" min="0" max="100" step="1" value="100" oninput="onIrradianceChange(this.value)" class="w-full h-1.5 bg-slate-800 rounded-lg cursor-pointer" />
+          </div>
+        </div>
+
+        <!-- Giả lập che bóng 1 quang trở & Đảo chiều PAN_DIR / TILT_DIR -->
+        <div class="pt-2 border-t border-slate-800 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-slate-300">Giả lập che ngón tay lên 1 quang trở:</span>
+            <select id="selShadeLdr" onchange="onShadeLdrChange(this.value)" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono text-amber-300 focus:outline-none">
+              <option value="NONE">Không che (Bình thường)</option>
+              <option value="TP">Che TP (PA0 - Trên Phải)</option>
+              <option value="TT">Che TT (PA1 - Trên Trái)</option>
+              <option value="DP">Che DP (PA2 - Dưới Phải)</option>
+              <option value="DT">Che DT (PA3 - Dưới Trái)</option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 text-xs font-mono">
+            <button onclick="toggleDir('PAN')" id="btnPanDir" class="py-1.5 px-2 rounded bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 transition">
+              PAN_DIR: <strong class="text-cyan-400">+1</strong>
+            </button>
+            <button onclick="toggleDir('TILT')" id="btnTiltDir" class="py-1.5 px-2 rounded bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-300 transition">
+              TILT_DIR: <strong class="text-amber-400">+1</strong>
+            </button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 1. HẰNG SỐ CẤU HÌNH KHỚP 100% VỚI Core/Inc/solar_system.h
+    // =========================================================================
+    const HAL_CFG = {
+      LDR_BRIGHT_IS_HIGH: 1,
+      PAN_ON_PA7: 1,
+      PAN_MIN_DEG: 15,
+      PAN_MAX_DEG: 165,
+      PAN_INIT_DEG: 45,
+      TILT_MIN_DEG: 25,
+      TILT_MAX_DEG: 145,
+      TILT_INIT_DEG: 45,
+      LDR_DEADBAND: 150,
+      SERVO_STEP_DEG: 2,
+      MPPT_DUTY_MIN_PCT: 5.0,
+      MPPT_DUTY_MAX_PCT: 90.0,
+      MPPT_DUTY_INIT_PCT: 35.0,
+      MPPT_STEP_PCT: 1.5,
+      MPPT_MIN_VOLT: 0.5,
+      INA219_SHUNT_OHM: 0.1,
+      TRACK_INTERVAL_MS: 60,
+      MPPT_INTERVAL_MS: 120,
+      DISPLAY_INTERVAL_MS: 300
+    };
+
+    // Biến cấu hình có thể đảo chiều trực tiếp trên UI
+    let panDir = 1;
+    let tiltDir = 1;
+
+    // Trạng thái ứng dụng & mô phỏng
+    let appMode = 'SIM'; // 'SIM' | 'SERIAL'
+    let simSpeed = 1.0;
+
+    let env = {
+      autoSun: true,
+      sunSweepDir: 1,
+      sunAzimuth: 45.0,      // 0° = Đông, 90° = Nam, 180° = Tây
+      sunElevation: 45.0,    // 10° đến 90°
+      irradiance: 1.0,       // 0.0 đến 1.0
+      shadedLdr: 'NONE'      // 'NONE' | 'TP' | 'TT' | 'DP' | 'DT'
+    };
+
+    // Cấu trúc SolarState_t khớp với solar_system.h & solar_system.c
+    let gState = {
+      ldr_tp: 0,      // PA0 - Trên bên phải
+      ldr_tt: 0,      // PA1 - Trên bên trái
+      ldr_dp: 0,      // PA2 - Dưới bên phải
+      ldr_dt: 0,      // PA3 - Dưới bên trái
+      pan_deg: HAL_CFG.PAN_INIT_DEG,
+      tilt_deg: HAL_CFG.TILT_INIT_DEG,
+      bus_v: 0.0,
+      current_ma: 0.0,
+      power_mw: 0.0,
+      pmax_mw: 0.0,
+      mppt_duty: HAL_CFG.MPPT_DUTY_INIT_PCT,
+      oled_addr: 0x3C,
+      ina_ok: true,
+      // Biến nội bộ task_tracking & task_mppt
+      diff_h: 0,
+      diff_v: 0,
+      prev_power_mw: 0.0,
+      mppt_dir: 1
+    };
+
+    // Dữ liệu biểu đồ & Serial Log
+    const MAX_CHART_POINTS = 100;
+    let chartData = {
+      power: [],
+      pmax: [],
+      duty: []
+    };
+    let csvLogs = ["ms,V,I_mA,P_mW,PMAX_mW,Duty_pct,PAN,TILT,TT,TP,DT,DP"];
+    let simStartTime = performance.now();
+
+    // Web Serial API
+    let serialPort = null;
+    let serialReader = null;
+    let serialKeepReading = false;
+
+    // =========================================================================
+    // 2. KHỞI TẠO KHÔNG GIAN 3D THREE.JS (PAN-TILT + LA BÀN + 4 LDR CÓ NHÃN)
+    // =========================================================================
+    let scene, camera, renderer, controls;
+    let panGroup, tiltGroup, solarPanelMesh;
+    let ldrMeshes = {}, ldrMaterials = {};
+    let sunMesh, sunGlowMesh, sunLight, ambientLight, sunRayLine;
+    let normalArrowHelper;
+
+    function initThreeJS() {
+      const container = document.getElementById('threeContainer');
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b1528);
+      scene.fog = new THREE.FogExp2(0x0b1528, 0.018);
+
+      camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 200);
+      camera.position.set(8.2, 6.4, 9.2);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer.setSize(width, height);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(renderer.domElement);
+
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.06;
+      controls.target.set(0, 2.2, 0);
+      controls.maxPolarAngle = Math.PI / 2 - 0.02;
+      controls.minDistance = 3.5;
+      controls.maxDistance = 26;
+
+      // Ánh sáng môi trường & mặt trời
+      ambientLight = new THREE.HemisphereLight(0x93c5fd, 0x1e293b, 0.8);
+      scene.add(ambientLight);
+
+      sunLight = new THREE.DirectionalLight(0xfffbeb, 1.6);
+      sunLight.position.set(8, 12, 6);
+      sunLight.castShadow = true;
+      sunLight.shadow.mapSize.width = 1024;
+      sunLight.shadow.mapSize.height = 1024;
+      sunLight.shadow.camera.near = 1;
+      sunLight.shadow.camera.far = 40;
+      const d = 7;
+      sunLight.shadow.camera.left = -d;
+      sunLight.shadow.camera.right = d;
+      sunLight.shadow.camera.top = d;
+      sunLight.shadow.camera.bottom = -d;
+      scene.add(sunLight);
+
+      // Mặt sàn bãi & lưới tọa độ
+      const ground = new THREE.Mesh(
+        new THREE.CircleGeometry(18, 64),
+        new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85, metalness: 0.1 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.receiveShadow = true;
+      scene.add(ground);
+
+      const gridHelper = new THREE.GridHelper(24, 24, 0x334155, 0x1e293b);
+      gridHelper.position.y = 0.01;
+      scene.add(gridHelper);
+
+      // Vòng la bàn & Nhãn 4 hướng Đông - Nam - Tây - Bắc
+      // +X = ĐÔNG (0°), +Z = NAM (90°), -X = TÂY (180°), -Z = BẮC
+      const compassRing = new THREE.Mesh(
+        new THREE.RingGeometry(4.6, 4.75, 64),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.35 })
+      );
+      compassRing.rotation.x = -Math.PI / 2;
+      compassRing.position.y = 0.02;
+      scene.add(compassRing);
+
+      createTextSprite('ĐÔNG (0°)', 5.6, 0.4, 0, '#38bdf8', 2.2, 0.55);
+      createTextSprite('NAM (90°)', 0, 0.4, 5.6, '#10b981', 2.2, 0.55);
+      createTextSprite('TÂY (180°)', -5.6, 0.4, 0, '#f59e0b', 2.2, 0.55);
+      createTextSprite('BẮC', 0, 0.4, -5.6, '#94a3b8', 1.8, 0.5);
+
+      // Dựng cụm cơ khí Pan-Tilt
+      buildPanTiltTracker();
+
+      // Quả cầu nguồn sáng (Mặt trời / Đèn bàn) & Tia chiếu sáng
+      sunMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(0.65, 24, 24),
+        new THREE.MeshBasicMaterial({ color: 0xfde047 })
+      );
+      scene.add(sunMesh);
+
+      sunGlowMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(1.05, 24, 24),
+        new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.28 })
+      );
+      sunMesh.add(sunGlowMesh);
+
+      const rayGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 2.5, 0),
+        new THREE.Vector3(5, 8, 5)
+      ]);
+      sunRayLine = new THREE.Line(
+        rayGeo,
+        new THREE.LineDashedMaterial({ color: 0xfbbf24, dashSize: 0.35, gapSize: 0.2, transparent: true, opacity: 0.8 })
+      );
+      scene.add(sunRayLine);
+
+      window.addEventListener('resize', onWindowResize);
+      updateSunPosition3D();
+      updateTrackerKinematics3D();
+    }
+
+    function createTextSprite(text, x, y, z, color, scaleX, scaleY, parent = scene) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.beginPath();
+      ctx.roundRect(12, 8, 232, 48, 12);
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.fillStyle = color;
+      ctx.font = 'bold 26px "JetBrains Mono", Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 128, 33);
+
+      const tex = new THREE.CanvasTexture(canvas);
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+      sprite.position.set(x, y, z);
+      sprite.scale.set(scaleX, scaleY, 1);
+      parent.add(sprite);
+      return sprite;
+    }
+
+    function createSolarCellTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 384;
+      const ctx = canvas.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, 512, 384);
+      grad.addColorStop(0, '#091e42');
+      grad.addColorStop(0.5, '#0f2d5e');
+      grad.addColorStop(1, '#071736');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 384);
+
+      const cols = 6, rows = 4;
+      const cw = 512 / cols, ch = 384 / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(c * cw + 3, r * ch + 3, cw - 6, ch - 6);
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(c * cw + cw * 0.33, r * ch + 3);
+          ctx.lineTo(c * cw + cw * 0.33, (r + 1) * ch - 3);
+          ctx.moveTo(c * cw + cw * 0.66, r * ch + 3);
+          ctx.lineTo(c * cw + cw * 0.66, (r + 1) * ch - 3);
+          ctx.stroke();
+        }
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    function buildPanTiltTracker() {
+      const metalDark = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 });
+      const aluMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.8, roughness: 0.25 });
+      const servoMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.3, roughness: 0.5 });
+
+      // Đế trụ cố định
+      const basePlate = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.25, 32), metalDark);
+      basePlate.position.y = 0.125;
+      basePlate.castShadow = true;
+      basePlate.receiveShadow = true;
+      scene.add(basePlate);
+
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.3, 24), aluMat);
+      pedestal.position.y = 0.9;
+      pedestal.castShadow = true;
+      scene.add(pedestal);
+
+      // Servo Pan (PA7 / TIM3_CH2)
+      const panServoBox = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.55, 0.35), servoMat);
+      panServoBox.position.set(0, 1.45, 0);
+      scene.add(panServoBox);
+
+      // Nhóm xoay ngang PAN (PA7)
+      panGroup = new THREE.Group();
+      panGroup.position.set(0, 1.75, 0);
+      scene.add(panGroup);
+
+      const uBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 0.7), metalDark);
+      uBase.castShadow = true;
+      panGroup.add(uBase);
+
+      const uArmLeft = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.6), aluMat);
+      uArmLeft.position.set(-1.02, 0.52, 0);
+      uArmLeft.castShadow = true;
+      panGroup.add(uArmLeft);
+
+      const uArmRight = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.05, 0.6), aluMat);
+      uArmRight.position.set(1.02, 0.52, 0);
+      uArmRight.castShadow = true;
+      panGroup.add(uArmRight);
+
+      // Servo Tilt (PA6 / TIM3_CH1)
+      const tiltServoBox = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.5, 0.45), servoMat);
+      tiltServoBox.position.set(1.22, 0.85, 0);
+      panGroup.add(tiltServoBox);
+
+      // Nhóm nâng/hạ TILT (PA6)
+      tiltGroup = new THREE.Group();
+      tiltGroup.position.set(0, 0.88, 0);
+      panGroup.add(tiltGroup);
+
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.25, 16), aluMat);
+      shaft.rotation.z = Math.PI / 2;
+      tiltGroup.add(shaft);
+
+      // Khung nhôm tấm pin 6V-100mA (tỷ lệ thực 80x55mm)
+      const frameMesh = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.12, 1.9), aluMat);
+      frameMesh.position.y = 0.14;
+      frameMesh.castShadow = true;
+      frameMesh.receiveShadow = true;
+      tiltGroup.add(frameMesh);
+
+      const cellMat = new THREE.MeshStandardMaterial({
+        map: createSolarCellTexture(),
+        roughness: 0.25,
+        metalness: 0.4
+      });
+      solarPanelMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.52, 1.72), cellMat);
+      solarPanelMesh.rotation.x = -Math.PI / 2;
+      solarPanelMesh.position.y = 0.205;
+      solarPanelMesh.receiveShadow = true;
+      tiltGroup.add(solarPanelMesh);
+
+      // Mũi tên vector pháp tuyến tấm pin
+      normalArrowHelper = new THREE.ArrowHelper(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(0, 0.21, 0),
+        1.55,
+        0x2dd4bf,
+        0.32,
+        0.18
+      );
+      tiltGroup.add(normalArrowHelper);
+
+      // Cụm 4 cảm biến quang trở LDR hình vuông + Vách chữ thập ở giữa
+      const sensorPod = new THREE.Group();
+      sensorPod.position.set(0, 0.22, 0.65);
+      tiltGroup.add(sensorPod);
+
+      const podBase = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.04, 0.64), metalDark);
+      sensorPod.add(podBase);
+
+      // Vách chắn chữ thập tạo bóng râm
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
+      const wallNS = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.26, 0.62), wallMat);
+      wallNS.position.y = 0.13;
+      wallNS.castShadow = true;
+      sensorPod.add(wallNS);
+
+      const wallEW = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.26, 0.035), wallMat);
+      wallEW.position.y = 0.13;
+      wallEW.castShadow = true;
+      sensorPod.add(wallEW);
+
+      // Ánh xạ 4 LDR đúng thứ tự chân mới trong solar_system.h:
+      // TT (PA1 - Trên Trái): (-X, -Z) | TP (PA0 - Trên Phải): (+X, -Z)
+      // DT (PA3 - Dưới Trái): (-X, +Z) | DP (PA2 - Dưới Phải): (+X, +Z)
+      const ldrConfigs = [
+        { key: 'TT', label: 'TT:PA1', pos: [-0.16, 0.04, -0.16], lblPos: [-0.45, 0.36, -0.25] },
+        { key: 'TP', label: 'TP:PA0', pos: [ 0.16, 0.04, -0.16], lblPos: [ 0.45, 0.36, -0.25] },
+        { key: 'DT', label: 'DT:PA3', pos: [-0.16, 0.04,  0.16], lblPos: [-0.45, 0.36,  0.28] },
+        { key: 'DP', label: 'DP:PA2', pos: [ 0.16, 0.04,  0.16], lblPos: [ 0.45, 0.36,  0.28] }
+      ];
+
+      ldrConfigs.forEach(item => {
+        const mat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.03, 16), mat);
+        mesh.position.set(item.pos[0], item.pos[1], item.pos[2]);
+        sensorPod.add(mesh);
+        ldrMeshes[item.key] = mesh;
+        ldrMaterials[item.key] = mat;
+
+        // Nhãn nổi trực quan từng quang trở trên mô hình 3D
+        createTextSprite(item.label, item.lblPos[0], item.lblPos[1], item.lblPos[2], '#fde047', 0.65, 0.18, sensorPod);
+      });
+    }
+
+    // =========================================================================
+    // 3. ĐỘNG HỌC 3D & NGUỒN SÁNG MẶT TRỜI / ĐÈN BÀN
+    // =========================================================================
+    function getSunDirectionVector() {
+      const azRad = THREE.MathUtils.degToRad(env.sunAzimuth);
+      const elRad = THREE.MathUtils.degToRad(env.sunElevation);
+      const cosEl = Math.cos(elRad);
+      return new THREE.Vector3(
+        cosEl * Math.cos(azRad),
+        Math.sin(elRad),
+        cosEl * Math.sin(azRad)
+      ).normalize();
+    }
+
+    function updateSunPosition3D() {
+      const sunDir = getSunDirectionVector();
+      const orbitRadius = 14.0;
+      const sunPos = sunDir.clone().multiplyScalar(orbitRadius);
+      sunPos.y += 2.2;
+
+      sunMesh.position.copy(sunPos);
+      sunLight.position.copy(sunPos);
+
+      // Cập nhật tia sáng nối nguồn sáng tới tâm tấm pin
+      const positions = sunRayLine.geometry.attributes.position.array;
+      positions[0] = 0; positions[1] = 2.63; positions[2] = 0;
+      positions[3] = sunPos.x; positions[4] = sunPos.y; positions[5] = sunPos.z;
+      sunRayLine.geometry.attributes.position.needsUpdate = true;
+      sunRayLine.computeLineDistances();
+
+      const irr = env.irradiance;
+      sunRayLine.visible = (irr > 0.05);
+      sunLight.intensity = 0.25 + 1.45 * irr;
+      ambientLight.intensity = 0.35 + 0.55 * irr;
+
+      const skyColor = new THREE.Color(0x060b16).lerp(new THREE.Color(0x0c4a6e), irr * 0.75);
+      scene.background.copy(skyColor);
+      scene.fog.color.copy(skyColor);
+
+      sunMesh.scale.setScalar(0.75 + 0.35 * irr);
+      sunGlowMesh.material.opacity = 0.32 * irr;
+    }
+
+    function updateTrackerKinematics3D() {
+      // Pan = 90° => mặt pin quay hướng Nam (+Z); Pan = 0° => hướng Đông (+X); Pan = 180° => hướng Tây (-X)
+      const panRad = THREE.MathUtils.degToRad(90 - gState.pan_deg);
+      panGroup.rotation.y = panRad;
+
+      // Tilt = 90° => nằm ngang; Tilt < 90° => ngẩng về phía trước (+Z cục bộ)
+      const tiltRad = THREE.MathUtils.degToRad(90 - gState.tilt_deg);
+      tiltGroup.rotation.x = tiltRad;
+
+      // Cập nhật độ sáng màu sắc 4 hạt LDR trên mô hình 3D
+      const mapVals = {
+        TP: gState.ldr_tp,
+        TT: gState.ldr_tt,
+        DP: gState.ldr_dp,
+        DT: gState.ldr_dt
+      };
+      Object.keys(mapVals).forEach(k => {
+        const norm = Math.min(1, Math.max(0, mapVals[k] / 4095));
+        ldrMaterials[k].color.setHSL(0.13, 0.95, 0.14 + norm * 0.68);
+      });
+
+      document.getElementById('hudPan').textContent = String(gState.pan_deg).padStart(3, '0') + '°';
+      document.getElementById('hudTilt').textContent = String(gState.tilt_deg).padStart(3, '0') + '°';
+    }
+
+    function resetCameraView() {
+      camera.position.set(8.2, 6.4, 9.2);
+      controls.target.set(0, 2.2, 0);
+      controls.update();
+    }
+
+    function onWindowResize() {
+      const container = document.getElementById('threeContainer');
+      if (!container) return;
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    }
+
+    // =========================================================================
+    // 4. MÔ HÌNH VẬT LÝ 4 LDR (CẦU PHÂN ÁP 10K) & ĐẶC TUYẾN I-V PIN 6V-100mA
+    // =========================================================================
+    function simulateHardwareSensors() {
+      const sunDir = getSunDirectionVector();
+      const panRad = THREE.MathUtils.degToRad(90 - gState.pan_deg);
+      const tiltRad = THREE.MathUtils.degToRad(90 - gState.tilt_deg);
+
+      // Chuyển vector nguồn sáng sang hệ tọa độ cục bộ của mặt tấm pin
+      const localSun = sunDir.clone();
+      localSun.applyAxisAngle(new THREE.Vector3(0, 1, 0), -panRad);
+      localSun.applyAxisAngle(new THREE.Vector3(1, 0, 0), -tiltRad);
+
+      const cosIncidence = Math.max(0, localSun.y);
+      const irr = env.irradiance;
+      const ambientADC = 60 + 200 * irr; // Nền sáng phòng
+      const directFlux = irr * 3550 * cosIncidence;
+
+      // Hiệu ứng đổ bóng vách chữ thập:
+      // localSun.x > 0 => nguồn sáng lệch sang PHẢI (TP, DP cao hơn)
+      // localSun.z < 0 => nguồn sáng lệch lên TRÊN (TT, TP cao hơn)
+      const baffleFactor = 2.7;
+      const rightBias = Math.max(-0.88, Math.min(0.88, localSun.x * baffleFactor));
+      const topBias   = Math.max(-0.88, Math.min(0.88, -localSun.z * baffleFactor));
+
+      const w_tp = (1 + rightBias) * (1 + topBias); // PA0 - Trên Phải
+      const w_tt = (1 - rightBias) * (1 + topBias); // PA1 - Trên Trái
+      const w_dp = (1 + rightBias) * (1 - topBias); // PA2 - Dưới Phải
+      const w_dt = (1 - rightBias) * (1 - topBias); // PA3 - Dưới Trái
+
+      const noise = () => (Math.random() - 0.5) * 16;
+      const clampADC = (v) => Math.round(Math.max(10, Math.min(4095, v)));
+
+      let tp = clampADC(ambientADC + directFlux * w_tp + noise());
+      let tt = clampADC(ambientADC + directFlux * w_tt + noise());
+      let dp = clampADC(ambientADC + directFlux * w_dp + noise());
+      let dt = clampADC(ambientADC + directFlux * w_dt + noise());
+
+      // Nếu bật giả lập che bóng 1 quang trở (giảm 75% ánh sáng tại quang trở đó)
+      if (env.shadedLdr === 'TP') tp = clampADC(tp * 0.25);
+      if (env.shadedLdr === 'TT') tt = clampADC(tt * 0.25);
+      if (env.shadedLdr === 'DP') dp = clampADC(dp * 0.25);
+      if (env.shadedLdr === 'DT') dt = clampADC(dt * 0.25);
+
+      gState.ldr_tp = tp;
+      gState.ldr_tt = tt;
+      gState.ldr_dp = dp;
+      gState.ldr_dt = dt;
+
+      // --- MÔ HÌNH ĐẶC TUYẾN I-V TẤM PIN 6V-100mA + INA219 (SHUNT 0.1 OHM) ---
+      const effectiveIrr = irr * Math.pow(cosIncidence, 0.92);
+      const dutyFrac = gState.mppt_duty / 100.0;
+
+      if (effectiveIrr < 0.02 || dutyFrac <= 0.01) {
+        gState.bus_v = effectiveIrr > 0.005 ? 6.2 * Math.min(1, effectiveIrr * 4) : 0.12;
+        gState.current_ma = 0.0;
+        gState.power_mw = 0.0;
+      } else {
+        // Đặc tuyến pin 6V - 100mA (Voc ~ 6.8V, Isc ~ 105mA tại 100% bức xạ)
+        const Isc = 0.105 * effectiveIrr;
+        const Voc = 6.80 * (0.86 + 0.14 * Math.min(1, effectiveIrr * 1.5));
+        // Điện trở tải tương đương nhìn từ tấm pin qua mạch băm PWM 24 kHz trên PB8
+        // Với tải giả 22 Ohm, R_eq = 22 / (duty^1.35) giúp điểm MPP rơi đúng vào khoảng Duty 35% - 55%
+        const R_eq = 22.0 / Math.pow(dutyFrac, 1.35);
+
+        // Giải giao điểm V = I * R_eq và đường cong I-V pin mặt trời
+        let vLow = 0, vHigh = Voc;
+        for (let iter = 0; iter < 18; iter++) {
+          const vMid = 0.5 * (vLow + vHigh);
+          const iSolar = Isc * (1 - Math.pow(vMid / Voc, 5.2));
+          const iLoad = vMid / R_eq;
+          if (iSolar > iLoad) vLow = vMid;
+          else vHigh = vMid;
+        }
+        const V = 0.5 * (vLow + vHigh);
+        const I_ma = (V / R_eq) * 1000.0 * (1 + (Math.random() - 0.5) * 0.006);
+
+        gState.bus_v = Math.max(0, V);
+        gState.current_ma = Math.max(0, I_ma);
+        gState.power_mw = gState.bus_v * gState.current_ma;
+        if (gState.power_mw > gState.pmax_mw) {
+          gState.pmax_mw = gState.power_mw;
+        }
+      }
+    }
+
+    // =========================================================================
+    // 5. THUẬT TOÁN CỐT LÕI KHỚP 100% VỚI Core/Src/solar_system.c
+    // =========================================================================
+    function task_tracking() {
+      // Đọc 4 kênh ADC (đã cập nhật từ simulateHardwareSensors)
+      const avg_top   = Math.trunc((gState.ldr_tt + gState.ldr_tp) / 2);
+      const avg_bot   = Math.trunc((gState.ldr_dt + gState.ldr_dp) / 2);
+      const avg_left  = Math.trunc((gState.ldr_tt + gState.ldr_dt) / 2);
+      const avg_right = Math.trunc((gState.ldr_tp + gState.ldr_dp) / 2);
+
+      let diff_h = avg_left - avg_right;
+      let diff_v = avg_top  - avg_bot;
+
+      if (HAL_CFG.LDR_BRIGHT_IS_HIGH === 0) {
+        diff_h = -diff_h;
+        diff_v = -diff_v;
+      }
+
+      gState.diff_h = diff_h;
+      gState.diff_v = diff_v;
+
+      if (diff_h > HAL_CFG.LDR_DEADBAND) {
+        gState.pan_deg += (panDir * HAL_CFG.SERVO_STEP_DEG);
+      } else if (diff_h < -HAL_CFG.LDR_DEADBAND) {
+        gState.pan_deg -= (panDir * HAL_CFG.SERVO_STEP_DEG);
+      }
+
+      if (diff_v > HAL_CFG.LDR_DEADBAND) {
+        gState.tilt_deg += (tiltDir * HAL_CFG.SERVO_STEP_DEG);
+      } else if (diff_v < -HAL_CFG.LDR_DEADBAND) {
+        gState.tilt_deg -= (tiltDir * HAL_CFG.SERVO_STEP_DEG);
+      }
+
+      // Giới hạn góc an toàn theo solar_system.h
+      if (gState.pan_deg < HAL_CFG.PAN_MIN_DEG)   gState.pan_deg = HAL_CFG.PAN_MIN_DEG;
+      if (gState.pan_deg > HAL_CFG.PAN_MAX_DEG)   gState.pan_deg = HAL_CFG.PAN_MAX_DEG;
+      if (gState.tilt_deg < HAL_CFG.TILT_MIN_DEG) gState.tilt_deg = HAL_CFG.TILT_MIN_DEG;
+      if (gState.tilt_deg > HAL_CFG.TILT_MAX_DEG) gState.tilt_deg = HAL_CFG.TILT_MAX_DEG;
+    }
+
+    function task_mppt() {
+      // Kiểm tra điều kiện bus_v < MPPT_MIN_VOLT (0.5V)
+      if (!gState.ina_ok || gState.bus_v < HAL_CFG.MPPT_MIN_VOLT) {
+        gState.mppt_duty = HAL_CFG.MPPT_DUTY_INIT_PCT;
+        gState.prev_power_mw = gState.power_mw;
+        return;
+      }
+
+      const dp = gState.power_mw - gState.prev_power_mw;
+      if (dp < -0.5) {
+        gState.mppt_dir = -gState.mppt_dir;
+      }
+
+      let next_duty = gState.mppt_duty + (gState.mppt_dir * HAL_CFG.MPPT_STEP_PCT);
+      if (next_duty <= HAL_CFG.MPPT_DUTY_MIN_PCT) {
+        next_duty = HAL_CFG.MPPT_DUTY_MIN_PCT;
+        gState.mppt_dir = 1;
+      } else if (next_duty >= HAL_CFG.MPPT_DUTY_MAX_PCT) {
+        next_duty = HAL_CFG.MPPT_DUTY_MAX_PCT;
+        gState.mppt_dir = -1;
+      }
+
+      gState.mppt_duty = next_duty;
+      gState.prev_power_mw = gState.power_mw;
+    }
+
+    // =========================================================================
+    // 6. VẼ OLED SSD1306 (8 DÒNG CHUẨN) + ĐỒ THỊ THỜI GIAN THỰC + ĐẶC TUYẾN P-V
+    // =========================================================================
+    function drawOLED() {
+      const canvas = document.getElementById('oledCanvas');
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width;
+      const H = canvas.height;
+
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0, 0, W, H);
+
+      ctx.font = 'bold 13.5px "JetBrains Mono", monospace';
+      ctx.textBaseline = 'top';
+
+      const d_i = Math.round(gState.mppt_duty);
+      const panStr = String(gState.pan_deg).padStart(3, '0');
+      const tiltStr = String(gState.tilt_deg).padStart(3, '0');
+      const ttStr = String(gState.ldr_tt).padStart(4, '0');
+      const tpStr = String(gState.ldr_tp).padStart(4, '0');
+      const dtStr = String(gState.ldr_dt).padStart(4, '0');
+      const dpStr = String(gState.ldr_dp).padStart(4, '0');
+
+      const lines = [
+        `SOLAR TRACKER + MPPT`,
+        `INA:${gState.ina_ok ? 'OK' : 'NO'}  OLED:0X${gState.oled_addr.toString(16).toUpperCase()}`,
+        `V:${gState.bus_v.toFixed(2)}V I:${gState.current_ma.toFixed(1)}MA`,
+        `P:${gState.power_mw.toFixed(1)}MW D:${d_i}%`,
+        `PAN:${panStr}  TILT:${tiltStr}`,
+        `TT:${ttStr} TP:${tpStr}`,
+        `DT:${dtStr} DP:${dpStr}`,
+        `PMAX:${gState.pmax_mw.toFixed(1)}MW`
+      ];
+
+      lines.forEach((line, idx) => {
+        if (idx === 0) ctx.fillStyle = '#fde047';
+        else if (idx === 7) ctx.fillStyle = '#34d399';
+        else ctx.fillStyle = '#38bdf8';
+        ctx.fillText(line, 10, 5 + idx * 17.2);
+      });
+    }
+
+    function drawRealtimeChart() {
+      const canvas = document.getElementById('chartCanvas');
+      const parent = canvas.parentElement;
+      if (canvas.width !== parent.clientWidth || canvas.height !== parent.clientHeight) {
+        canvas.width = parent.clientWidth;
+        canvas.height = parent.clientHeight;
+      }
+
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width;
+      const H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      const padL = 38, padR = 34, padT = 12, padB = 18;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      if (plotW <= 10 || plotH <= 10) return;
+
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 1;
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#64748b';
+
+      const maxP = 650;
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (plotH * i) / 4;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(W - padR, y);
+        ctx.stroke();
+
+        ctx.textAlign = 'right';
+        ctx.fillText(Math.round(maxP * (1 - i / 4)), padL - 5, y + 3);
+        ctx.textAlign = 'left';
+        ctx.fillText(Math.round(100 * (1 - i / 4)) + '%', W - padR + 4, y + 3);
+      }
+
+      const n = chartData.power.length;
+      if (n < 2) return;
+
+      // Đường PMAX (mW) - Vàng đứt nét
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = padL + (plotW * i) / (MAX_CHART_POINTS - 1);
+        const y = padT + plotH * (1 - Math.min(1, chartData.pmax[i] / maxP));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Đường Công suất P (mW) - Xanh ngọc
+      ctx.strokeStyle = '#10b981';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = padL + (plotW * i) / (MAX_CHART_POINTS - 1);
+        const y = padT + plotH * (1 - Math.min(1, chartData.power[i] / maxP));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Đường PWM Duty (%) - Xanh cyan
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = padL + (plotW * i) / (MAX_CHART_POINTS - 1);
+        const y = padT + plotH * (1 - Math.min(1, chartData.duty[i] / 100));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    function drawPVCurve() {
+      const canvas = document.getElementById('pvCanvas');
+      const parent = canvas.parentElement;
+      if (canvas.width !== parent.clientWidth || canvas.height !== parent.clientHeight) {
+        canvas.width = parent.clientWidth;
+        canvas.height = parent.clientHeight;
+      }
+
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width;
+      const H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+
+      const padL = 34, padR = 14, padT = 12, padB = 22;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      if (plotW <= 10 || plotH <= 10) return;
+
+      const maxV = 7.2;
+      const maxP = 650;
+
+      // Trục tọa độ
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, padT);
+      ctx.lineTo(padL, H - padB);
+      ctx.lineTo(W - padR, H - padB);
+      ctx.stroke();
+
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#64748b';
+      ctx.textAlign = 'center';
+      [0, 2, 4, 6].forEach(v => {
+        const x = padL + (v / maxV) * plotW;
+        ctx.fillText(v + 'V', x, H - padB + 12);
+      });
+      ctx.textAlign = 'right';
+      ctx.fillText('600', padL - 4, padT + 8);
+      ctx.fillText('300', padL - 4, padT + plotH * 0.53);
+
+      // Tính đường cong đặc tuyến P-V hiện tại dựa theo bức xạ hiệu dụng
+      const sunDir = getSunDirectionVector();
+      const panRad = THREE.MathUtils.degToRad(90 - gState.pan_deg);
+      const tiltRad = THREE.MathUtils.degToRad(90 - gState.tilt_deg);
+      const localSun = sunDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -panRad).applyAxisAngle(new THREE.Vector3(1, 0, 0), -tiltRad);
+      const effectiveIrr = (appMode === 'SIM')
+        ? env.irradiance * Math.pow(Math.max(0, localSun.y), 0.92)
+        : Math.max(0.1, Math.min(1.0, gState.power_mw / 520.0));
+
+      if (effectiveIrr > 0.02) {
+        const Isc = 0.105 * effectiveIrr;
+        const Voc = 6.80 * (0.86 + 0.14 * Math.min(1, effectiveIrr * 1.5));
+
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let i = 0; i <= 40; i++) {
+          const v = (Voc * i) / 40;
+          const iSolar = Isc * (1 - Math.pow(v / Voc, 5.2));
+          const pMw = v * iSolar * 1000.0;
+          const x = padL + (v / maxV) * plotW;
+          const y = padT + plotH * (1 - Math.min(1, pMw / maxP));
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Chấm đỏ/xanh điểm làm việc hiện tại (bus_v, power_mw)
+      const curX = padL + (Math.min(maxV, gState.bus_v) / maxV) * plotW;
+      const curY = padT + plotH * (1 - Math.min(1, gState.power_mw / maxP));
+
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.arc(curX, curY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      document.getElementById('pvPointBadge').textContent = `${gState.bus_v.toFixed(2)}V | ${gState.power_mw.toFixed(0)}mW`;
+    }
+
+    function updateUIValues() {
+      document.getElementById('valV').textContent = gState.bus_v.toFixed(2);
+      document.getElementById('valI').textContent = gState.current_ma.toFixed(1);
+      document.getElementById('valP').textContent = gState.power_mw.toFixed(1);
+      document.getElementById('valPmax').textContent = gState.pmax_mw.toFixed(1);
+      document.getElementById('valDuty').textContent = Math.round(gState.mppt_duty);
+
+      // Cập nhật 4 ô quang trở & thanh tiến trình
+      const ldrMap = [
+        { id: 'TT', val: gState.ldr_tt },
+        { id: 'TP', val: gState.ldr_tp },
+        { id: 'DT', val: gState.ldr_dt },
+        { id: 'DP', val: gState.ldr_dp }
+      ];
+      ldrMap.forEach(item => {
+        document.getElementById('ldrVal' + item.id).textContent = item.val;
+        document.getElementById('ldrBar' + item.id).style.width = `${Math.min(100, (item.val / 4095) * 100)}%`;
+      });
+
+      const elH = document.getElementById('valDiffH');
+      const elV = document.getElementById('valDiffV');
+      elH.textContent = (gState.diff_h > 0 ? '+' : '') + gState.diff_h;
+      elV.textContent = (gState.diff_v > 0 ? '+' : '') + gState.diff_v;
+      elH.className = Math.abs(gState.diff_h) > HAL_CFG.LDR_DEADBAND ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold';
+      elV.className = Math.abs(gState.diff_v) > HAL_CFG.LDR_DEADBAND ? 'text-amber-400 font-bold' : 'text-emerald-400 font-bold';
+
+      // Huy hiệu trạng thái bám nắng
+      const badge = document.getElementById('badgeTrackingStatus');
+      const isBalanced = (Math.abs(gState.diff_h) <= HAL_CFG.LDR_DEADBAND && Math.abs(gState.diff_v) <= HAL_CFG.LDR_DEADBAND);
+      if (gState.bus_v < HAL_CFG.MPPT_MIN_VOLT) {
+        badge.textContent = 'CHỜ ÁNH SÁNG (V < 0.5V)';
+        badge.className = 'px-2 py-0.5 rounded text-xs font-mono font-bold bg-slate-700/60 text-slate-300 border border-slate-600';
+      } else if (isBalanced) {
+        badge.textContent = 'ĐÃ CÂN BẰNG (|Δ| ≤ 150)';
+        badge.className = 'px-2 py-0.5 rounded text-xs font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40';
+      } else {
+        badge.textContent = 'ĐANG BÁM SÁNG (STEP 2°/60ms)';
+        badge.className = 'px-2 py-0.5 rounded text-xs font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      }
+
+      drawOLED();
+      drawPVCurve();
+      updateTrackerKinematics3D();
+    }
+
+    function task_display_and_log(customRawLine = null) {
+      const d_i = Math.round(gState.mppt_duty);
+      // Định dạng chuỗi UART khớp 100% với snprintf() trong solar_system.c
+      const uartStr = customRawLine ||
+        `V=${gState.bus_v.toFixed(2)}V I=${gState.current_ma.toFixed(1)}mA P=${gState.power_mw.toFixed(1)}mW D=${d_i}% | ` +
+        `PAN=${gState.pan_deg} TILT=${gState.tilt_deg} | ` +
+        `TT=${gState.ldr_tt} TP=${gState.ldr_tp} DT=${gState.ldr_dt} DP=${gState.ldr_dp}`;
+
+      const ms = Math.round(performance.now() - simStartTime);
+      csvLogs.push([
+        ms, gState.bus_v.toFixed(2), gState.current_ma.toFixed(1), gState.power_mw.toFixed(1),
+        gState.pmax_mw.toFixed(1), d_i, gState.pan_deg, gState.tilt_deg,
+        gState.ldr_tt, gState.ldr_tp, gState.ldr_dt, gState.ldr_dp
+      ].join(','));
+      if (csvLogs.length > 2000) csvLogs.splice(1, 1);
+
+      const box = document.getElementById('serialLogBox');
+      const div = document.createElement('div');
+      div.textContent = uartStr;
+      box.appendChild(div);
+      if (box.children.length > 80) {
+        box.removeChild(box.children[1]);
+      }
+      box.scrollTop = box.scrollHeight;
+
+      chartData.power.push(gState.power_mw);
+      chartData.pmax.push(gState.pmax_mw);
+      chartData.duty.push(gState.mppt_duty);
+      if (chartData.power.length > MAX_CHART_POINTS) {
+        chartData.power.shift();
+        chartData.pmax.shift();
+        chartData.duty.shift();
+      }
+      drawRealtimeChart();
+    }
+
+    // =========================================================================
+    // 7. ĐIỀU KHIỂN MÔI TRƯỜNG, KỊCH BẢN NHANH & NÚT BẤM
+    // =========================================================================
+    function applyPreset(type) {
+      env.autoSun = false;
+      updateAutoSunButtonUI();
+      if (type === 'EAST') {
+        env.sunAzimuth = 25.0; env.sunElevation = 35.0; env.irradiance = 1.0;
+      } else if (type === 'NOON') {
+        env.sunAzimuth = 90.0; env.sunElevation = 80.0; env.irradiance = 1.0;
+      } else if (type === 'WEST') {
+        env.sunAzimuth = 155.0; env.sunElevation = 35.0; env.irradiance = 1.0;
+      } else if (type === 'DARK') {
+        env.irradiance = 0.0;
+      }
+      syncEnvSliders();
+      updateSunPosition3D();
+    }
+
+    function syncEnvSliders() {
+      document.getElementById('sliderSunAz').value = env.sunAzimuth.toFixed(1);
+      document.getElementById('sliderSunEl').value = env.sunElevation.toFixed(1);
+      document.getElementById('sliderIrradiance').value = Math.round(env.irradiance * 100);
+      document.getElementById('lblSunAz').textContent = env.sunAzimuth.toFixed(1) + '°';
+      document.getElementById('lblSunEl').textContent = env.sunElevation.toFixed(1) + '°';
+      document.getElementById('lblIrradiance').textContent = Math.round(env.irradiance * 100) + '%';
+    }
+
+    function toggleAutoSun() {
+      env.autoSun = !env.autoSun;
+      updateAutoSunButtonUI();
+    }
+
+    function updateAutoSunButtonUI() {
+      const btn = document.getElementById('btnAutoSun');
+      const icon = document.getElementById('autoSunIcon');
+      const txt = document.getElementById('autoSunText');
+      if (env.autoSun) {
+        btn.className = 'px-3 py-1.5 rounded-md text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition flex items-center gap-1.5';
+        icon.textContent = '⏸';
+        txt.textContent = 'Tự động quét Mặt trời';
+      } else {
+        btn.className = 'px-3 py-1.5 rounded-md text-xs font-semibold bg-slate-700 hover:bg-slate-600 text-slate-200 transition flex items-center gap-1.5';
+        icon.textContent = '▶';
+        txt.textContent = 'Tạm dừng (Chỉnh tay)';
+      }
+    }
+
+    function setSimSpeed(spd) {
+      simSpeed = spd;
+      const map = { 0.5: 'spd05', 1: 'spd1', 2: 'spd2', 5: 'spd5' };
+      Object.entries(map).forEach(([k, id]) => {
+        const el = document.getElementById(id);
+        el.className = (parseFloat(k) === spd)
+          ? 'px-1.5 py-0.5 rounded text-[11px] font-mono bg-slate-700 text-white'
+          : 'px-1.5 py-0.5 rounded text-[11px] font-mono text-slate-400 hover:text-white';
+      });
+    }
+
+    function onManualSunAngle() {
+      env.autoSun = false;
+      updateAutoSunButtonUI();
+      env.sunAzimuth = parseFloat(document.getElementById('sliderSunAz').value);
+      env.sunElevation = parseFloat(document.getElementById('sliderSunEl').value);
+      document.getElementById('lblSunAz').textContent = env.sunAzimuth.toFixed(1) + '°';
+      document.getElementById('lblSunEl').textContent = env.sunElevation.toFixed(1) + '°';
+      updateSunPosition3D();
+    }
+
+    function onIrradianceChange(val) {
+      env.irradiance = parseInt(val, 10) / 100.0;
+      document.getElementById('lblIrradiance').textContent = val + '%';
+      updateSunPosition3D();
+    }
+
+    function onShadeLdrChange(val) {
+      env.shadedLdr = val;
+    }
+
+    function toggleDir(axis) {
+      if (axis === 'PAN') {
+        panDir = -panDir;
+        document.getElementById('btnPanDir').innerHTML = `PAN_DIR: <strong class="text-cyan-400">${panDir > 0 ? '+1' : '-1'}</strong>`;
+      } else {
+        tiltDir = -tiltDir;
+        document.getElementById('btnTiltDir').innerHTML = `TILT_DIR: <strong class="text-amber-400">${tiltDir > 0 ? '+1' : '-1'}</strong>`;
+      }
+    }
+
+    function resetPmax() {
+      gState.pmax_mw = gState.power_mw;
+      updateUIValues();
+    }
+
+    function resetSimulation() {
+      panDir = 1;
+      tiltDir = 1;
+      document.getElementById('btnPanDir').innerHTML = `PAN_DIR: <strong class="text-cyan-400">+1</strong>`;
+      document.getElementById('btnTiltDir').innerHTML = `TILT_DIR: <strong class="text-amber-400">+1</strong>`;
+
+      env.autoSun = true;
+      env.sunAzimuth = 45.0;
+      env.sunElevation = 45.0;
+      env.irradiance = 1.0;
+      env.shadedLdr = 'NONE';
+      document.getElementById('selShadeLdr').value = 'NONE';
+      syncEnvSliders();
+      updateAutoSunButtonUI();
+      updateSunPosition3D();
+
+      gState.pan_deg = HAL_CFG.PAN_INIT_DEG;
+      gState.tilt_deg = HAL_CFG.TILT_INIT_DEG;
+      gState.mppt_duty = HAL_CFG.MPPT_DUTY_INIT_PCT;
+      gState.pmax_mw = 0.0;
+      gState.prev_power_mw = 0.0;
+      gState.mppt_dir = 1;
+
+      clearSerialLog();
+      chartData.power = [];
+      chartData.pmax = [];
+      chartData.duty = [];
+    }
+
+    function clearSerialLog() {
+      csvLogs = ["ms,V,I_mA,P_mW,PMAX_mW,Duty_pct,PAN,TILT,TT,TP,DT,DP"];
+      const box = document.getElementById('serialLogBox');
+      box.innerHTML = '<div class="text-cyan-400">--- USART1 Ready (115200 8-N-1) | Định dạng chuẩn task_display_and_log() ---</div>';
+    }
+
+    function downloadCSV() {
+      const blob = new Blob([csvLogs.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `STM32_SolarHAL_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    // =========================================================================
+    // 8. WEB SERIAL API (ĐỌC TRỰC TIẾP CHUỖI UART TỪ CHÂN PA9/PA10 CỦA STM32)
+    // =========================================================================
+    function setAppMode(mode) {
+      appMode = mode;
+      const btnSim = document.getElementById('btnModeSim');
+      const btnSer = document.getElementById('btnModeSerial');
+      const serCtrl = document.getElementById('serialControls');
+      const envPanel = document.getElementById('envControlPanel');
+
+      if (mode === 'SIM') {
+        btnSim.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition-all bg-emerald-600 text-white shadow';
+        btnSer.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition-all text-slate-400 hover:text-white';
+        serCtrl.classList.add('hidden');
+        envPanel.classList.remove('opacity-50', 'pointer-events-none');
+        hideNotification();
+      } else {
+        btnSer.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition-all bg-cyan-600 text-white shadow';
+        btnSim.className = 'px-3 py-1.5 rounded-md text-xs font-semibold transition-all text-slate-400 hover:text-white';
+        serCtrl.classList.remove('hidden');
+        envPanel.classList.add('opacity-50', 'pointer-events-none');
+
+        if (!('serial' in navigator)) {
+          showNotification('Trình duyệt hiện tại không hỗ trợ Web Serial API. Vui lòng dùng Google Chrome hoặc Microsoft Edge!', 'error');
+        } else {
+          showNotification('Nối USB-TTL vào PA9(TX), PA10(RX), GND của Blue Pill rồi bấm "Mở cổng COM (115200 baud)".', 'info');
+        }
+      }
+    }
+
+    async function toggleSerialConnection() {
+      if (serialPort) {
+        await disconnectSerial();
+        return;
+      }
+      if (!('serial' in navigator)) {
+        showNotification('Trình duyệt không hỗ trợ Web Serial API. Hãy dùng Chrome hoặc Edge.', 'error');
+        return;
+      }
+
+      try {
+        serialPort = await navigator.serial.requestPort();
+        await serialPort.open({ baudRate: 115200 });
+        serialKeepReading = true;
+
+        document.getElementById('serialDot').className = 'w-2 h-2 rounded-full bg-emerald-400 animate-ping';
+        document.getElementById('serialBtnText').textContent = 'Ngắt kết nối COM';
+        document.getElementById('btnConnectSerial').classList.replace('bg-cyan-600', 'bg-rose-600');
+        showNotification('Đã kết nối STM32F103C8T6 qua USART1 (115200 baud)!', 'success');
+
+        readSerialLoop();
+      } catch (err) {
+        serialPort = null;
+        showNotification('Không thể mở cổng COM: ' + err.message, 'warning');
+      }
+    }
+
+    async function disconnectSerial() {
+      serialKeepReading = false;
+      try {
+        if (serialReader) { await serialReader.cancel(); serialReader = null; }
+        if (serialPort) { await serialPort.close(); serialPort = null; }
+      } catch (e) { console.warn(e); }
+      document.getElementById('serialDot').className = 'w-2 h-2 rounded-full bg-slate-300';
+      document.getElementById('serialBtnText').textContent = 'Mở cổng COM (115200 baud)';
+      document.getElementById('btnConnectSerial').classList.replace('bg-rose-600', 'bg-cyan-600');
+      showNotification('Đã ngắt kết nối cổng Serial.', 'info');
+    }
+
+    async function readSerialLoop() {
+      const textDecoder = new TextDecoderStream();
+      serialPort.readable.pipeTo(textDecoder.writable);
+      serialReader = textDecoder.readable.getReader();
+      let buffer = '';
+
+      try {
+        while (serialKeepReading) {
+          const { value, done } = await serialReader.read();
+          if (done) break;
+          if (value) {
+            buffer += value;
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop();
+            for (const rawLine of lines) {
+              parseSTM32HALLine(rawLine.trim());
+            }
+          }
+        }
+      } catch (error) {
+        showNotification('Mất kết nối Serial: ' + error.message, 'error');
+      } finally {
+        serialReader.releaseLock();
+      }
+    }
+
+    function parseSTM32HALLine(line) {
+      if (!line) return;
+      // Định dạng chuỗi từ task_display_and_log() trong solar_system.c:
+      // V=5.42V I=85.3mA P=462.3mW D=42% | PAN=90 TILT=65 | TT=3120 TP=3105 DT=3080 DP=3095
+      const regex = /V=([\d.]+)V\s+I=([\d.]+)mA\s+P=([\d.]+)mW\s+D=(\d+)%\s*\|\s*PAN=(-?\d+)\s+TILT=(-?\d+)\s*\|\s*TT=(\d+)\s+TP=(\d+)\s+DT=(\d+)\s+DP=(\d+)/i;
+      const m = line.match(regex);
+
+      if (m) {
+        gState.bus_v      = parseFloat(m[1]);
+        gState.current_ma = parseFloat(m[2]);
+        gState.power_mw   = parseFloat(m[3]);
+        gState.mppt_duty  = parseFloat(m[4]);
+        gState.pan_deg    = parseInt(m[5], 10);
+        gState.tilt_deg   = parseInt(m[6], 10);
+        gState.ldr_tt     = parseInt(m[7], 10);
+        gState.ldr_tp     = parseInt(m[8], 10);
+        gState.ldr_dt     = parseInt(m[9], 10);
+        gState.ldr_dp     = parseInt(m[10], 10);
+
+        if (gState.power_mw > gState.pmax_mw) {
+          gState.pmax_mw = gState.power_mw;
+        }
+
+        const avg_top   = Math.trunc((gState.ldr_tt + gState.ldr_tp) / 2);
+        const avg_bot   = Math.trunc((gState.ldr_dt + gState.ldr_dp) / 2);
+        const avg_left  = Math.trunc((gState.ldr_tt + gState.ldr_dt) / 2);
+        const avg_right = Math.trunc((gState.ldr_tp + gState.ldr_dp) / 2);
+        gState.diff_h = avg_left - avg_right;
+        gState.diff_v = avg_top  - avg_bot;
+
+        // Cập nhật hướng nguồn sáng ảo theo góc tấm pin thật
+        env.sunAzimuth = gState.pan_deg;
+        env.sunElevation = Math.max(15, 90 - Math.abs(gState.tilt_deg - 90));
+        updateSunPosition3D();
+
+        updateUIValues();
+        task_display_and_log(line);
+      } else {
+        const box = document.getElementById('serialLogBox');
+        const div = document.createElement('div');
+        div.className = 'text-amber-300';
+        div.textContent = line;
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
+      }
+    }
+
+    function showNotification(msg, type = 'info') {
+      const banner = document.getElementById('notificationBanner');
+      const text = document.getElementById('notificationText');
+      banner.classList.remove('hidden', 'bg-emerald-950/90', 'border-emerald-700', 'text-emerald-200',
+        'bg-amber-950/90', 'border-amber-700', 'text-amber-200',
+        'bg-rose-950/90', 'border-rose-700', 'text-rose-200',
+        'bg-cyan-950/90', 'border-cyan-700', 'text-cyan-200');
+
+      if (type === 'success') banner.classList.add('bg-emerald-950/90', 'border-emerald-700', 'text-emerald-200');
+      else if (type === 'warning') banner.classList.add('bg-amber-950/90', 'border-amber-700', 'text-amber-200');
+      else if (type === 'error') banner.classList.add('bg-rose-950/90', 'border-rose-700', 'text-rose-200');
+      else banner.classList.add('bg-cyan-950/90', 'border-cyan-700', 'text-cyan-200');
+
+      text.textContent = msg;
+    }
+
+    function hideNotification() {
+      document.getElementById('notificationBanner').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 9. VÒNG LẶP ĐA TÁC VỤ KHÔNG CHẶN (Solar_Loop: 60ms / 120ms / 300ms)
+    // =========================================================================
+    let lastFrameTime = 0;
+    let accTrackMs = 0;
+    let accMpptMs = 0;
+    let accDispMs = 0;
+
+    function mainLoop(now) {
+      requestAnimationFrame(mainLoop);
+
+      if (!lastFrameTime) lastFrameTime = now;
+      const rawDt = Math.min(100, now - lastFrameTime);
+      lastFrameTime = now;
+
+      if (appMode === 'SIM') {
+        const dtMs = rawDt * simSpeed;
+
+        // Di chuyển mặt trời tự động từ Đông (15°) sang Tây (165°)
+        if (env.autoSun) {
+          env.sunAzimuth += env.sunSweepDir * (dtMs / 1000.0) * 6.0;
+          if (env.sunAzimuth >= 165.0) { env.sunAzimuth = 165.0; env.sunSweepDir = -1; }
+          if (env.sunAzimuth <= 15.0)  { env.sunAzimuth = 15.0;  env.sunSweepDir = 1; }
+
+          const progress = (env.sunAzimuth - 15.0) / 150.0;
+          env.sunElevation = 25.0 + Math.sin(progress * Math.PI) * 58.0;
+          syncEnvSliders();
+          updateSunPosition3D();
+        }
+
+        // Lập lịch đa tác vụ giống hệt Solar_Loop() trong solar_system.c
+        accTrackMs += dtMs;
+        accMpptMs  += dtMs;
+        accDispMs  += dtMs;
+
+        if (accTrackMs >= HAL_CFG.TRACK_INTERVAL_MS) {
+          accTrackMs %= HAL_CFG.TRACK_INTERVAL_MS;
+          simulateHardwareSensors();
+          task_tracking();
+          updateUIValues();
+        }
+
+        if (accMpptMs >= HAL_CFG.MPPT_INTERVAL_MS) {
+          accMpptMs %= HAL_CFG.MPPT_INTERVAL_MS;
+          simulateHardwareSensors();
+          task_mppt();
+          updateUIValues();
+        }
+
+        if (accDispMs >= HAL_CFG.DISPLAY_INTERVAL_MS) {
+          accDispMs %= HAL_CFG.DISPLAY_INTERVAL_MS;
+          task_display_and_log();
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    window.onload = function () {
+      initThreeJS();
+      simulateHardwareSensors();
+      updateUIValues();
+      requestAnimationFrame(mainLoop);
+    };
+  </script>
+</body>
+</html>
